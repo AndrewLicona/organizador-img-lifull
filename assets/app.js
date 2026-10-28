@@ -4,12 +4,6 @@
  * Estructura modular (ver /assets/modules):
  *   state · dom · utils · ui · list · dnd · canvas · canvas-interactions
  *   adjustments · selection · items · importer · exporter · keyboard
- *
- * Este archivo solo:
- *   1. Detecta si la app se sirve por `file://` (módulos no cargarían)
- *   2. Inicializa cada módulo y conecta callbacks
- *   3. Expone a `window.*` las funciones que el HTML invoca con onclick=""
- *   4. Dispara el primer render
  */
 
 import { state, undo, redo, pushHistory } from './modules/state.js';
@@ -20,14 +14,27 @@ import { initDnd, initFileDrop } from './modules/dnd.js';
 import { renderCanvas } from './modules/canvas.js';
 import { initCanvasInteractions } from './modules/canvas-interactions.js';
 import { initKeyboard } from './modules/keyboard.js';
-import { updateHistoryButtons, showToast } from './modules/ui.js';
+import { updateHistoryButtons, showToast, askName } from './modules/ui.js';
 import { selectItem, prevImg, nextImg } from './modules/selection.js';
-import { moveItem, deleteItem, clearList } from './modules/items.js';
 import {
-    changeZoom, changeFitMode, rotateImg, resetAdjustments, changeGlobalMargin
+    moveItem, deleteItem, clearList,
+    createFolder, renameFolder, deleteFolder, moveItemToFolder
+} from './modules/items.js';
+import {
+    changeZoom, changeFitMode, rotateImg, resetAdjustments, changeGlobalMargin,
+    syncAdjustmentControls
 } from './modules/adjustments.js';
 import { handleFiles } from './modules/importer.js';
 import { openSaveFolderDlg, openExportZipDlg } from './modules/exporter.js';
+
+// ── 0. Configurar PDF.js Worker de forma segura ───────────────
+if (typeof window !== 'undefined' && window.pdfjsLib) {
+    try {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('assets/vendor/pdf.worker.min.js', window.location.href).href;
+    } catch (_) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'assets/vendor/pdf.worker.min.js';
+    }
+}
 
 // ── 1. Guard: si se abre por file:// los módulos no cargan ─────
 if (location.protocol === 'file:') {
@@ -52,41 +59,42 @@ function showFileProtocolOverlay() {
                 directamente con doble clic (protocolo <code>file://</code>).
             </p>
             <p style="margin:0 0 22px;color:#cdd6f4;">
-                Ejecuta <code style="background:#1e1e2e;padding:3px 8px;border-radius:4px;color:#a6e3a1;font-weight:700;">scripts\iniciar_web.bat</code>
-                para iniciar un servidor local en
-                <code style="background:#1e1e2e;padding:2px 6px;border-radius:4px;">http://localhost:8080</code>.
-            </p>
-            <p style="margin:0;font-size:13px;color:#9399b2;">
-                ¿No tienes Python? Instálalo desde
-                <a href="https://www.python.org/downloads/" target="_blank" style="color:#89b4fa;">python.org</a>
-                o usa la versión de escritorio (doble clic en el acceso directo).
+                Ejecuta <code style="background:#1e1e2e;padding:3px 8px;border-radius:4px;color:#a6e3a1;font-weight:700;">scripts\\iniciar_web.bat</code>
+                o el acceso directo en el Escritorio para abrir la app.
             </p>
         </div>
     `;
     document.body.appendChild(overlay);
-    return;   // No seguimos inicializando — el navegador no cargó los módulos
+    return;
 }
 
-// ── 2. Wiring de callbacks entre módulos ──────────────────────
+// ── 2. Wiring de callbacks entre módulos (desacoplado sin ciclos) ──
 initList({
-    onSelect: selectItem,
-    onMove:   moveItem,
-    onDelete: deleteItem
+    onSelect:          selectItem,
+    onMove:            moveItem,
+    onDelete:          deleteItem,
+    onRenameFolder:    renameFolder,
+    onDeleteFolder:    deleteFolder,
+    onMoveToFolder:    moveItemToFolder,
+    onCreateFolder:    createFolder,
+    onSyncAdjustments: syncAdjustmentControls
 });
 
 initDnd({
-    onCommitReorder: () => {
-        // Hook por si en el futuro se quiere reaccionar al reorder
-    }
+    onCommitReorder: () => {},
+    onRebuildList:   rebuildList
 });
 
-// El botón "Cargar" usa el <input type="file"> directamente
+// El botón "Cargar" usa el <input type="file"> de forma segura
 const fileInput = dom.fileInput();
 if (fileInput) {
-    fileInput.addEventListener('change', e => handleFiles(Array.from(e.target.files)));
+    fileInput.addEventListener('change', e => {
+        const files = Array.from(e.target?.files || []);
+        if (files.length > 0) {
+            handleFiles(files);
+        }
+    });
 }
-
-// El margen global lo maneja el `oninput` inline del HTML (changeGlobalMargin)
 
 // ── 3. Exponer handlers globales que el HTML invoca con onclick="..." ─
 window.undo                = () => { doHistory(undo,  'deshecha',  'Nada que deshacer'); };
@@ -102,7 +110,24 @@ window.rotateImg           = rotateImg;
 window.resetAdjustments    = resetAdjustments;
 window.openSaveFolderDlg   = openSaveFolderDlg;
 window.openExportZipDlg    = openExportZipDlg;
-window.handleFiles         = handleFiles;   // (no usado, por si se llama manualmente)
+window.handleFiles         = handleFiles;
+
+// Gestión de Carpetas
+window.createFolder        = createFolder;
+window.renameFolder        = renameFolder;
+window.deleteFolder        = deleteFolder;
+window.moveItemToFolder    = moveItemToFolder;
+
+window.openNewFolderPrompt = async () => {
+    const name = await askName(
+        'Nueva Carpeta / Unidad',
+        'Ingresa el nombre para agrupar o separar las imágenes (ej. Unidad 1, Tema 2):',
+        ''
+    );
+    if (name && name.trim()) {
+        createFolder(name.trim());
+    }
+};
 
 function doHistory(fn, okMsg, emptyMsg) {
     const beforeImages = state.images.length;
@@ -113,7 +138,6 @@ function doHistory(fn, okMsg, emptyMsg) {
     updateStatus();
     updateHistoryButtons();
     showToast(`Acción ${okMsg}`, 'ok');
-    // Si el redo/undo eliminó todo, evitemos seleccionar índices inválidos
     if (state.images.length !== beforeImages) {
         if (state.selIdx >= state.images.length) {
             state.selIdx = Math.max(0, state.images.length - 1);
@@ -122,7 +146,6 @@ function doHistory(fn, okMsg, emptyMsg) {
 }
 
 // ── 4. Inicialización de subsistemas ──────────────────────────
-// (SortableJS se inicializa la primera vez vía rebuildList → refreshSortables)
 initFileDrop();
 initCanvasInteractions();
 initKeyboard();
@@ -133,9 +156,8 @@ renderCanvas();
 updateHistoryButtons();
 updateStatus();
 
-// Indicador de versión en consola y title (debug de caché)
 if (typeof document !== 'undefined') {
-    document.body.setAttribute('data-build', window.__BUILD__ || 'desconocido');
-    console.log('%c[Organizador] build = ' + (window.__BUILD__ || 'dev'),
+    document.body.setAttribute('data-build', '5.2.5');
+    console.log('%c[Organizador] build = v5.2.5',
         'background:#89b4fa;color:#0c0c14;padding:2px 6px;border-radius:3px;font-weight:700');
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- v5.1 — JS modular (ES Modules) en /assets/modules/ · Servir por HTTP (iniciar_web.bat) -->
+<!-- v5.2.3 — Modular ES Modules · Soporte PDF, TIFF, Multiformatos y Carpetas dinámicas -->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -7,8 +7,55 @@
     <title>Organizador de Imágenes · Canvas 1980×980</title>
     <link rel="icon" type="image/x-icon" href="scripts/ico.ico">
     <link rel="shortcut icon" href="scripts/ico.ico">
-    <link rel="stylesheet" href="assets/styles.css">
-    <!-- Librerías externas (CDN, no se importan como módulos) -->
+    <link rel="stylesheet" href="assets/styles.css?v=5.2.5">
+
+    <script>
+        // Capturador de errores: se imprimen en los logs del servidor (no en el frontend)
+        (function() {
+            function reportToServer(data) {
+                try {
+                    var payload = JSON.stringify(data);
+                    if (navigator.sendBeacon) {
+                        navigator.sendBeacon('/api/log', payload);
+                    } else {
+                        fetch('/api/log', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: payload,
+                            keepalive: true
+                        }).catch(function() {});
+                    }
+                } catch (_) {}
+            }
+
+            window.onerror = function(msg, url, line, col, err) {
+                console.error('[Error Global]', msg, url, line, err);
+                reportToServer({
+                    level: 'error',
+                    message: String(msg),
+                    source: url ? url.split('/').pop() : '',
+                    url: url || '',
+                    line: line || 0,
+                    col: col || 0,
+                    stack: err && err.stack ? err.stack : ''
+                });
+            };
+
+            window.addEventListener('unhandledrejection', function(event) {
+                console.error('[Unhandled Rejection]', event.reason);
+                var reason = event.reason || {};
+                reportToServer({
+                    level: 'error',
+                    message: 'Promesa no manejada: ' + (reason.message || String(reason)),
+                    stack: reason.stack || ''
+                });
+            });
+        })();
+    </script>
+
+    <!-- Librerías de soporte (PDF, TIFF, ZIP, Drag & Drop) -->
+    <script src="assets/vendor/pdf.min.js"></script>
+    <script src="assets/vendor/utif.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -23,19 +70,19 @@
             </svg>
             <span class="dialog-box__title" id="dlgTitle">Guardar imágenes</span>
         </div>
-        <p class="dialog-box__sub" id="dlgDesc">Elige el nombre para la carpeta. Se creará automáticamente en la ubicación que elijas (Escritorio, Descargas o Documentos).</p>
+        <p class="dialog-box__sub" id="dlgDesc">Elige el nombre para la carpeta o archivo.</p>
         <div class="dialog-field">
             <label for="dlgInput">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
                     <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
-                Nombre de la carpeta
+                Nombre
             </label>
             <input type="text" id="dlgInput" placeholder="Imagenes_Organizadas" autocomplete="off"/>
         </div>
         <div id="dlgTip" style="font-size:0.75rem;color:var(--text-muted);background:var(--bg-main);padding:8px 10px;border-radius:6px;border:1px solid var(--border);line-height:1.4;">
-            <span style="color:var(--success);font-weight:700;">Listo:</span> Al pulsar Confirmar, selecciona tu <strong>Escritorio</strong>, <strong>Descargas</strong> o <strong>Documentos</strong>. La carpeta se creará allí automáticamente sin que tengas que crearla manualmente.
+            <span style="color:var(--success);font-weight:700;">Consejo:</span> Puedes usar nombres de unidades como <strong>Unidad 1</strong>, <strong>Capitulo 2</strong> o el nombre que prefieras.
         </div>
         <div class="dialog-actions">
             <button class="btn-secondary" onclick="closeDlg()">
@@ -90,13 +137,13 @@
     </div>
 
     <div class="header-actions">
-        <label for="fileInput" class="btn-file">
+        <button type="button" class="btn-file" onclick="document.getElementById('fileInput').click()" title="Cargar imágenes (JPG, PNG, WebP, GIF, SVG, TIFF, AVIF), documentos PDF o archivos ZIP">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
             </svg>
-            Cargar ZIP / Fotos
-        </label>
-        <input type="file" id="fileInput" accept=".zip,image/*" multiple>
+            Cargar Fotos / PDF / ZIP
+        </button>
+        <input type="file" id="fileInput" accept="image/*,.pdf,.zip,application/pdf,application/zip" multiple>
 
         <button class="btn-success" onclick="openSaveFolderDlg()">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -140,13 +187,23 @@
                     </svg>
                     Lista de Imágenes
                 </span>
-                <button class="btn-danger" onclick="clearList()">
-                    <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                        <polyline points="3 6 5 6 21 6"/>
-                        <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2"/>
-                    </svg>
-                    Vaciar
-                </button>
+                <div style="display:flex;align-items:center;gap:5px;">
+                    <button class="btn-mini btn-add-folder" onclick="openNewFolderPrompt()" title="Crear nueva carpeta para organizar y separar unidades">
+                        <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+                            <line x1="12" y1="11" x2="12" y2="17"/>
+                            <line x1="9" y1="14" x2="15" y2="14"/>
+                        </svg>
+                        + Carpeta
+                    </button>
+                    <button class="btn-danger" onclick="clearList()" title="Vaciar todas las imágenes">
+                        <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <polyline points="3 6 5 6 21 6"/>
+                            <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2"/>
+                        </svg>
+                        Vaciar
+                    </button>
+                </div>
             </div>
             <div class="sidebar__count" id="imgCount">0 imágenes</div>
             <div class="sidebar__hint">
@@ -155,15 +212,15 @@
                     <line x1="12" y1="8" x2="12" y2="12" stroke-linecap="round"/>
                     <line x1="12" y1="16" x2="12.01" y2="16" stroke-linecap="round"/>
                 </svg>
-                Arrastra para reordenar &nbsp;·&nbsp; ZIP con subcarpetas se agrupa
+                Arrastra para ordenar o mover entre carpetas · Admite PDF, ZIP e imágenes
             </div>
         </div>
 
-        <div class="sidebar-drop-zone" id="dropZone">
+        <div class="sidebar-drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()" style="cursor:pointer;" title="Haz clic o suelta aquí imágenes, PDFs o ZIPs">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
             </svg>
-            Suelta archivos aquí
+            Suelta aquí imágenes, PDFs o ZIPs (o clic para abrir)
         </div>
 
         <div id="sortableList" class="sidebar__list"></div>
@@ -245,8 +302,8 @@
                     <polyline points="21 15 16 10 5 21"/>
                 </svg>
                 <h3>Sin imágenes cargadas</h3>
-                <p>Haz clic en <strong>Cargar ZIP / Fotos</strong> o arrastra<br>archivos desde tu explorador.<br>
-                <small style="color:var(--text-muted);font-size:0.74rem;">Los ZIPs con subcarpetas se agrupan automáticamente.</small></p>
+                <p>Haz clic en <strong>Cargar Fotos / PDF / ZIP</strong> o arrastra<br>archivos directamente a esta ventana.<br>
+                <small style="color:var(--text-muted);font-size:0.74rem;">Admite PDF (extrae páginas HD), ZIP con carpetas, PNG, JPG, WebP, TIFF y más.<br>Usa <strong>+ Carpeta</strong> para crear o separar unidades.</small></p>
             </div>
             <canvas id="mainCanvas" width="1980" height="980" style="display:none;"></canvas>
         </div>
@@ -288,6 +345,6 @@
     <span>Lienzo: 1980 × 980 px &nbsp;|&nbsp; Fondo Blanco &nbsp;|&nbsp; Máx 1.5 MB</span>
 </footer>
 
-<script type="module" src="assets/app.js"></script>
+<script type="module" src="assets/app.js?v=5.2.5"></script>
 </body>
 </html>

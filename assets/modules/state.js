@@ -20,6 +20,7 @@ export const MAX_HISTORY = 40;
 // ── Estado mutable ────────────────────────────────────────────
 export const state = {
     images:    [],   // Array<Item>
+    folders:   [],   // Array<string> carpetas creadas o detectadas
     selIdx:    0,
     zipBase:   'Imagenes_Organizadas',
     isDragging: false
@@ -44,6 +45,30 @@ export function getCurrent() {
 }
 
 /**
+ * Registra una carpeta si aún no está en la lista.
+ */
+export function registerFolder(folderName) {
+    if (!folderName || folderName === '__root__') return;
+    const clean = folderName.trim();
+    if (clean && !state.folders.includes(clean)) {
+        state.folders.push(clean);
+    }
+}
+
+/**
+ * Obtiene todas las carpetas conocidas (tanto las explícitas como las de las imágenes)
+ */
+export function getAllFolders() {
+    const set = new Set(state.folders);
+    for (const item of state.images) {
+        if (item.folder && item.folder.trim()) {
+            set.add(item.folder.trim());
+        }
+    }
+    return Array.from(set);
+}
+
+/**
  * Crea una instantánea inmutable del estado para el historial.
  * Solo persistimos los campos escalares (sin blobs ni imgObj).
  */
@@ -57,8 +82,8 @@ export function createSnapshot() {
             rotation: it.rotation ?? 0,
             fitMode:  it.fitMode  ?? 'contain'
         })),
+        folders: [...state.folders],
         selIdx:  state.selIdx,
-        // margin se persiste por separado, lo lee el llamador si lo necesita
     };
 }
 
@@ -93,6 +118,7 @@ export function redo() {
 
 function applySnapshot(snap) {
     state.images = snap.images;
+    state.folders = snap.folders ? [...snap.folders] : [];
     state.selIdx = Math.min(snap.selIdx, Math.max(0, state.images.length - 1));
 }
 

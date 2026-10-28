@@ -145,8 +145,11 @@ for /f "tokens=5" %%P in ('netstat -aon 2^>nul ^| findstr ":8080" ^| findstr "LI
 :: ── 4) Arrancar el servidor si hace falta ───────────────────
 if "!RUNNING!"=="0" (
     echo  [server] Iniciando servidor local en puerto 8080...
-    :: Usar python.exe con /B para mantener stderr valido (pythonw falla en http.server)
-    start /B "" "!PYEXE!" -m http.server 8080
+    if exist "%~dp0server.py" (
+        start /B "" "!PYEXE!" "%~dp0server.py" 8080
+    ) else (
+        start /B "" "!PYEXE!" -m http.server 8080
+    )
     ping 127.0.0.1 -n 3 >nul
     echo  [server] Servidor activo.
 ) else (

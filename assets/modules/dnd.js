@@ -5,29 +5,23 @@
  *                           y en cada `.folder-group__items` para que las
  *                           imágenes puedan moverse DENTRO y ENTRE grupos.
  *  - initFileDrop()       : arrastrar archivos del explorador a la ventana
- *
- * SortableJS ya está cargado por CDN en index.html. Si en el futuro
- * se quiere reemplazar, este es el único archivo a tocar.
- *
- * NOTA: refreshSortables() debe llamarse cada vez que rebuildList() cambia
- * el DOM (porque se crean nuevos `.folder-group__items`). La función
- * destruye los Sortables anteriores para evitar fugas de memoria.
  */
 
 import { state, pushHistory } from './state.js';
 import { dom } from './dom.js';
 import { showToast } from './ui.js';
-import { patchBadges, updateActiveClass, updateStatus } from './list.js';
 import { renderCanvas } from './canvas.js';
 import { pad } from './utils.js';
 import { handleFiles } from './importer.js';
 
 // Callbacks inyectados
 let onCommitReorder = () => {};
+let onRebuildList   = () => {};
 
 /** Inicializa los callbacks que dnd.js puede invocar. */
-export function initDnd({ onCommitReorder: cb }) {
-    onCommitReorder = cb;
+export function initDnd(cfg = {}) {
+    if (cfg.onCommitReorder) onCommitReorder = cfg.onCommitReorder;
+    if (cfg.onRebuildList)   onRebuildList   = cfg.onRebuildList;
 }
 
 // ── SORTABLEJS (reordenar dentro y entre grupos) ──────────────
@@ -41,26 +35,19 @@ function destroySortables() {
 
 /**
  * Handler único de fin de drag, compartido por todos los Sortables.
- *
- * Estrategia:
- *   1) Recorremos el DOM en orden visual: `sortableList` y, si tiene
- *      grupos, cada `.folder-group` con su `.folder-group__items`.
- *   2) Vamos re-construyendo `state.images` en ese mismo orden,
- *      asignando a cada item el `folder` del grupo en el que quedó.
- *   3) Actualizamos `selIdx` al nuevo índice del item que se movió.
  */
 function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
     if (!state.images.length) return;
 
     const root = dom.sortableList();
+    if (!root) return;
 
-    // Construimos el nuevo orden leyendo los .item-card en el DOM
     const newOrder = [];
     const groupContainers = Array.from(root.children).filter(el => el.classList.contains('folder-group'));
     const hasGroups = groupContainers.length > 0;
 
     if (hasGroups) {
-        // Hay subcarpetas: recorremos cada grupo y su contenedor
+        // 1. Recorrer cada grupo y sus tarjetas
         groupContainers.forEach(groupEl => {
             const folderName = groupEl.dataset.folderName || '__root__';
             const container = groupEl.querySelector('.folder-group__items');
@@ -77,7 +64,7 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
                     });
             }
         });
-        // También: items sueltos fuera de los grupos (caso "root sin grupo")
+        // 2. Tarjetas sueltas fuera de carpetas (en la raíz)
         Array.from(root.children)
             .filter(el => el.classList.contains('item-card'))
             .forEach(card => {
@@ -89,7 +76,7 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
                 }
             });
     } else {
-        // Sin grupos: todo está en sortableList directamente
+        // Sin grupos definidos: todo está en sortableList directamente
         Array.from(root.children)
             .filter(el => el.classList.contains('item-card'))
             .forEach(card => {
@@ -108,14 +95,13 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
     if (newIdx >= 0) state.selIdx = newIdx;
 
     onCommitReorder();
-    patchBadges();
-    updateActiveClass();
+    onRebuildList();
     renderCanvas();
-    updateStatus();
 
     const moved = state.images[state.selIdx];
     if (moved) {
-        showToast(`Reordenado: "${moved.name}" → #${pad(state.selIdx + 1)}`, 'move');
+        const dest = moved.folder ? `carpeta "${moved.folder}"` : 'raíz';
+        showToast(`"${moved.name}" en ${dest} (#${pad(state.selIdx + 1)})`, 'move');
     }
 }
 
@@ -132,16 +118,21 @@ function makeSortable(containerEl) {
         chosenClass: 'sortable-chosen',
         dragClass:   'sortable-drag',
         handle:      '.drag-handle',
+        filter:      '.folder-empty-placeholder, .root-items-header',
+        preventOnFilter: false,
         forceFallback: false,
         delay: 0,
         delayOnTouchOnly: true,
-        group:       'shared-list',  // permite mover entre contenedores
+        group: {
+            name: 'shared-list',
+            pull: true,
+            put: true
+        },
 
         onStart() { state.isDragging = true; },
         onEnd(evt) {
             state.isDragging = false;
-            if (evt.oldIndex === evt.newIndex &&
-                evt.from === evt.to) return;
+            if (evt.oldIndex === evt.newIndex && evt.from === evt.to) return;
             pushHistory();
             const card = evt.item;
             handleSortEnd(card.dataset.id, evt.from, evt.to);
@@ -153,15 +144,13 @@ function makeSortable(containerEl) {
 
 /**
  * (Re)crea SortableJS en el contenedor principal y en cada
- * `.folder-group__items` que exista en el DOM. Llamar después de
- * cada rebuildList().
+ * `.folder-group__items` que exista en el DOM.
  */
 export function refreshSortables() {
     destroySortables();
     const root = dom.sortableList();
     if (!root) return;
     makeSortable(root);
-    // Crear Sortable en cada grupo de carpeta para que sus items también sean arrastrables
     root.querySelectorAll('.folder-group__items').forEach(container => {
         makeSortable(container);
     });
@@ -170,18 +159,39 @@ export function refreshSortables() {
 // ── DROP DE ARCHIVOS DEL EXPLORADOR ───────────────────────────
 let _fileDropBound = false;
 
+function hasFilePayload(e) {
+    if (!e || !e.dataTransfer) return false;
+    const types = e.dataTransfer.types;
+    if (!types) return true;
+    for (let i = 0; i < types.length; i++) {
+        const t = String(types[i]).toLowerCase();
+        if (t === 'files' || t === 'application/x-moz-file') return true;
+    }
+    return false;
+}
+
 export function initFileDrop() {
     if (_fileDropBound) return;
     _fileDropBound = true;
 
     const dropZone = dom.dropZone();
 
+    window.addEventListener('dragenter', (e) => {
+        if (state.isDragging) return;
+        if (hasFilePayload(e)) {
+            e.preventDefault();
+            if (dropZone) dropZone.style.display = 'flex';
+        }
+    });
+
     window.addEventListener('dragover', (e) => {
         if (state.isDragging) return;
-        if (e.dataTransfer?.types?.includes('Files')) {
+        if (hasFilePayload(e)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
-            if (dropZone) dropZone.style.display = 'flex';
+            if (dropZone && dropZone.style.display !== 'flex') {
+                dropZone.style.display = 'flex';
+            }
         }
     });
 
@@ -195,10 +205,12 @@ export function initFileDrop() {
 
     window.addEventListener('drop', (e) => {
         if (state.isDragging) return;
+        e.preventDefault();
+        e.stopPropagation();
         if (dropZone) dropZone.style.display = 'none';
-        if (e.dataTransfer?.files?.length) {
-            e.preventDefault();
-            handleFiles(Array.from(e.dataTransfer.files));
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length > 0) {
+            handleFiles(files);
         }
     });
 }

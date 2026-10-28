@@ -120,6 +120,14 @@ button:active, .btn-file:active { transform: translateY(0); }
     font-size: 0.76rem;
 }
 .btn-danger:hover { background: rgba(243,139,168,0.15); transform: none; }
+.btn-danger-soft {
+    color: var(--danger);
+}
+.btn-danger-soft:hover {
+    background: rgba(243,139,168,0.2) !important;
+    color: #ff9ebe !important;
+}
+
 .btn-mini {
     background: var(--border);
     color: var(--text);
@@ -134,22 +142,39 @@ button:active, .btn-file:active { transform: translateY(0); }
 }
 .btn-mini:hover { background: #3a3d5a; transform: none; }
 
+.btn-add-folder {
+    background: rgba(137, 180, 250, 0.15);
+    border: 1px solid rgba(137, 180, 250, 0.4);
+    color: var(--accent);
+    padding: 4px 8px;
+    font-weight: 600;
+}
+.btn-add-folder:hover {
+    background: var(--accent);
+    color: #0f0f17;
+}
+
 /* ── LAYOUT PRINCIPAL ────────────────────────────────────── */
 .app-layout {
     display: flex;
     flex: 1;
     overflow: hidden;
+    min-height: 0;
 }
 
 /* ── SIDEBAR ─────────────────────────────────────────────── */
 .sidebar {
     width: 380px;
-    min-width: 280px;
+    min-width: 290px;
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
     background: var(--bg-panel);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
+    overflow: hidden;
 }
 .sidebar__header {
     padding: 10px 12px;
@@ -161,6 +186,7 @@ button:active, .btn-file:active { transform: translateY(0); }
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
 }
 .sidebar__title {
     font-size: 0.9rem;
@@ -169,6 +195,7 @@ button:active, .btn-file:active { transform: translateY(0); }
     display: flex;
     align-items: center;
     gap: 7px;
+    white-space: nowrap;
 }
 .sidebar__count {
     font-size: 0.78rem;
@@ -183,40 +210,75 @@ button:active, .btn-file:active { transform: translateY(0); }
     align-items: center;
     gap: 5px;
 }
+
+/* ── LISTA DE ITEMS Y SCROLL ROBUSTO ─────────────────────── */
 .sidebar__list {
-    flex: 1;
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
     padding: 6px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     scrollbar-width: thin;
     scrollbar-color: var(--border) var(--bg-main);
+}
+.sidebar__list::-webkit-scrollbar {
+    width: 8px;
+}
+.sidebar__list::-webkit-scrollbar-track {
+    background: var(--bg-main);
+}
+.sidebar__list::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 4px;
+}
+.sidebar__list::-webkit-scrollbar-thumb:hover {
+    background: var(--accent);
 }
 
 /* ── GRUPOS DE CARPETA ───────────────────────────────────── */
 .folder-group {
-    margin-bottom: 3px;
+    margin-bottom: 6px;
+    flex-shrink: 0;
+    background: rgba(22, 22, 34, 0.4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
 }
 .folder-group__header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 6px;
     padding: 5px 8px;
     background: var(--bg-main);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    font-size: 0.76rem;
+    border-bottom: 1px solid rgba(40, 42, 62, 0.6);
+    font-size: 0.78rem;
     font-weight: 700;
     color: var(--text-muted);
-    cursor: pointer;
     user-select: none;
     transition: background var(--transition), color var(--transition);
 }
 .folder-group__header:hover { background: var(--bg-card); color: var(--accent); }
+
+.folder-group__title-area {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    cursor: pointer;
+    min-width: 0;
+    overflow: hidden;
+}
+.folder-name-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .folder-group__count {
-    margin-left: auto;
     background: var(--border);
     color: var(--text-muted);
     font-size: 0.68rem;
@@ -224,17 +286,115 @@ button:active, .btn-file:active { transform: translateY(0); }
     border-radius: 10px;
     flex-shrink: 0;
 }
+.folder-group__actions {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+.btn-folder-act {
+    padding: 2px 4px;
+    color: var(--text-muted);
+}
+.btn-folder-act:hover {
+    color: var(--text);
+}
+
 .folder-group__items {
-    padding-left: 4px;
-    border-left: 2px solid var(--border);
+    padding: 4px 4px 6px 6px;
+    border-left: 2px solid var(--accent);
     margin-left: 10px;
-    margin-top: 2px;
+    margin-top: 3px;
+    margin-bottom: 3px;
     display: flex;
     flex-direction: column;
     gap: 3px;
+    min-height: 40px; /* Área mínima para permitir drag & drop en carpetas vacías */
 }
 
-/* ── TARJETAS ────────────────────────────────────────────── */
+.folder-empty-placeholder {
+    padding: 10px 8px;
+    text-align: center;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    background: rgba(15, 15, 23, 0.35);
+    user-select: none;
+    pointer-events: none;
+    margin: 2px 0;
+}
+
+.root-items-header {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    padding: 6px 8px 3px 8px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border-top: 1px solid var(--border);
+    margin-top: 4px;
+    flex-shrink: 0;
+}
+
+/* ── MENÚ CONTEXTUAL DESPLEGABLE: MOVER A CARPETA ────────── */
+.folder-dropdown-menu {
+    position: fixed;
+    background: #181825;
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    padding: 6px;
+    z-index: 10005;
+    min-width: 200px;
+    max-width: 280px;
+    font-size: 0.78rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.folder-dropdown-header {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    padding: 3px 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.folder-dropdown-item {
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    transition: background var(--transition);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.folder-dropdown-item:hover {
+    background: var(--bg-card-hover);
+    color: var(--accent);
+}
+.folder-dropdown-item.active {
+    background: var(--bg-card-active);
+    color: var(--success);
+    font-weight: 700;
+}
+.folder-dropdown-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 4px 0;
+}
+.folder-dropdown-add {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+/* ── TARJETAS DE IMAGEN (ANTI-COMPRESIÓN) ─────────────────── */
 .item-card {
     background: var(--bg-card);
     border: 1.5px solid var(--border);
@@ -247,6 +407,9 @@ button:active, .btn-file:active { transform: translateY(0); }
     transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
     will-change: transform;
     min-width: 0;
+    min-height: 48px;
+    flex-shrink: 0; /* IMPIDE QUE SE COMPRIMA VERTICALMENTE EN LA LISTA */
+    box-sizing: border-box;
     overflow: hidden;
 }
 .item-card:hover:not(.sortable-chosen):not(.sortable-ghost) {
@@ -325,7 +488,6 @@ button:active, .btn-file:active { transform: translateY(0); }
     display: block;
 }
 
-/* El nombre se trunca con CSS — flex: 1 + min-width: 0 es clave */
 .item-details {
     flex: 1;
     min-width: 0;
@@ -349,6 +511,13 @@ button:active, .btn-file:active { transform: translateY(0); }
     flex-shrink: 0;
     align-items: center;
 }
+.btn-move-folder {
+    color: var(--text-muted);
+}
+.btn-move-folder:hover {
+    color: var(--accent);
+    background: rgba(137, 180, 250, 0.15);
+}
 
 /* ── ÁREA DEL CANVAS ─────────────────────────────────────── */
 .canvas-area {
@@ -357,6 +526,7 @@ button:active, .btn-file:active { transform: translateY(0); }
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-height: 0;
 }
 .canvas-toolbar {
     padding: 9px 18px;
