@@ -57,7 +57,11 @@ export function rebuildList() {
         return;
     }
 
-    list.innerHTML = '';
+    const existingCards = new Map(
+        Array.from(list.querySelectorAll('.item-card'), card => [card.dataset.id, card])
+    );
+    const imageIndices = new Map(state.images.map((item, index) => [item.id, index]));
+    const content = document.createDocumentFragment();
 
     if (state.images.length > 0) {
         dom.placeholder().style.display = 'none';
@@ -79,8 +83,6 @@ export function rebuildList() {
         if (!folderMap.has(k)) folderMap.set(k, []);
         folderMap.get(k).push(item);
     });
-
-    let visualIdx = 0;
 
     // 1) Renderizar grupos de carpetas
     allFolders.forEach(folder => {
@@ -129,12 +131,11 @@ export function rebuildList() {
             container.appendChild(emptyEl);
         } else {
             items.forEach(item => {
-                const i = state.images.indexOf(item);
-                container.appendChild(createCard(item, i, visualIdx++));
+                container.appendChild(getCard(item, existingCards, imageIndices));
             });
         }
 
-        list.appendChild(gh);
+        content.appendChild(gh);
     });
 
     // 2) Renderizar imágenes sueltas (raíz)
@@ -146,14 +147,14 @@ export function rebuildList() {
             rootHeader.innerHTML =
                 `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>` +
                 `<span>Imágenes sin carpeta (${rootItems.length})</span>`;
-            list.appendChild(rootHeader);
+            content.appendChild(rootHeader);
         }
         rootItems.forEach(item => {
-            const i = state.images.indexOf(item);
-            list.appendChild(createCard(item, i, visualIdx++));
+            content.appendChild(getCard(item, existingCards, imageIndices));
         });
     }
 
+    list.replaceChildren(content);
     patchBadges();
     updateActiveClass();
     updateStatus();
@@ -205,7 +206,17 @@ function showEmptyState(list) {
 }
 
 // ── CREACIÓN DE UNA CARD ──────────────────────────────────────
-function createCard(item, dataIdx, visualIdx) {
+function getCard(item, existingCards, imageIndices) {
+    const card = existingCards.get(item.id) || createCard(item);
+    const index = imageIndices.get(item.id);
+    const up = card.querySelector('[data-act="up"]');
+    const down = card.querySelector('[data-act="down"]');
+    up.style.display = index > 0 ? '' : 'none';
+    down.style.display = index < state.images.length - 1 ? '' : 'none';
+    return card;
+}
+
+function createCard(item) {
     const card = document.createElement('div');
     card.className = 'item-card';
     card.dataset.id = item.id;
@@ -225,21 +236,19 @@ function createCard(item, dataIdx, visualIdx) {
                 `<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>` +
             `</svg>` +
         `</span>` +
-        `<span class="pos-badge">#${pad(visualIdx + 1)}</span>` +
+        `<span class="pos-badge"></span>` +
         `<div class="item-thumb"><img src="${item.dataUrl}" alt="${item.name}" loading="lazy"></div>` +
         `<div class="item-details"><div class="item-name" title="${item.name}">${shortName}</div></div>` +
         `<div class="item-btns">` +
             `<button class="btn-mini btn-move-folder" title="Mover a carpeta..." data-act="folder">` +
                 `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>` +
             `</button>` +
-            (dataIdx > 0
-                ? `<button class="btn-mini" title="Subir (↑)" data-act="up">` +
+            `<button class="btn-mini" title="Subir (↑)" data-act="up">` +
                     `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="18 15 12 9 6 15"/></svg>` +
-                  `</button>` : '') +
-            (dataIdx < state.images.length - 1
-                ? `<button class="btn-mini" title="Bajar (↓)" data-act="down">` +
+            `</button>` +
+            `<button class="btn-mini" title="Bajar (↓)" data-act="down">` +
                     `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>` +
-                  `</button>` : '') +
+            `</button>` +
             `<button class="btn-danger" title="Eliminar (Supr)" data-act="del">` +
                 `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">` +
                     `<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>` +
@@ -255,7 +264,10 @@ function createCard(item, dataIdx, visualIdx) {
             if (act === 'up')     onMove(item.id, -1);
             if (act === 'down')   onMove(item.id, +1);
             if (act === 'del')    onDelete(item.id);
-            if (act === 'folder') showFolderSelectMenu(btn, item);
+            if (act === 'folder') {
+                const current = state.images.find(image => image.id === item.id);
+                if (current) showFolderSelectMenu(btn, current);
+            }
         });
     });
 
@@ -348,8 +360,9 @@ export function patchBadges() {
 
 export function updateActiveClass() {
     const cards = dom.sortableList().querySelectorAll('.item-card');
-    cards.forEach((card, i) => {
-        card.classList.toggle('active', i === state.selIdx);
+    const selectedId = state.images[state.selIdx]?.id;
+    cards.forEach(card => {
+        card.classList.toggle('active', card.dataset.id === selectedId);
     });
     const active = dom.sortableList().querySelector('.item-card.active');
     if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

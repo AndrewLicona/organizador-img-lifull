@@ -36,13 +36,14 @@ function destroySortables() {
 /**
  * Handler único de fin de drag, compartido por todos los Sortables.
  */
-function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
+function handleSortEnd(movedId) {
     if (!state.images.length) return;
 
     const root = dom.sortableList();
     if (!root) return;
 
-    const newOrder = [];
+    const imagesById = new Map(state.images.map(item => [item.id, item]));
+    const newOrder = new Map();
     const groupContainers = Array.from(root.children).filter(el => el.classList.contains('folder-group'));
     const hasGroups = groupContainers.length > 0;
 
@@ -56,11 +57,8 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
                     .filter(el => el.classList.contains('item-card'))
                     .forEach(card => {
                         const id = card.dataset.id;
-                        const item = state.images.find(it => it.id === id);
-                        if (item) {
-                            item.folder = folderName === '__root__' ? '' : folderName;
-                            newOrder.push(item);
-                        }
+                        const item = imagesById.get(id);
+                        if (item) newOrder.set(item, folderName === '__root__' ? '' : folderName);
                     });
             }
         });
@@ -69,11 +67,8 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
             .filter(el => el.classList.contains('item-card'))
             .forEach(card => {
                 const id = card.dataset.id;
-                const item = state.images.find(it => it.id === id);
-                if (item) {
-                    item.folder = '';
-                    newOrder.push(item);
-                }
+                const item = imagesById.get(id);
+                if (item) newOrder.set(item, '');
             });
     } else {
         // Sin grupos definidos: todo está en sortableList directamente
@@ -81,14 +76,19 @@ function handleSortEnd(movedId, movedFromContainer, movedToContainer) {
             .filter(el => el.classList.contains('item-card'))
             .forEach(card => {
                 const id = card.dataset.id;
-                const item = state.images.find(it => it.id === id);
-                if (item) newOrder.push(item);
+                const item = imagesById.get(id);
+                if (item) newOrder.set(item, item.folder);
             });
     }
 
-    // Reemplazar el array in-place
-    state.images.length = 0;
-    state.images.push(...newOrder);
+    // Puede haber imágenes recién importadas que aún no tienen tarjeta.
+    if (newOrder.size !== state.images.length || !newOrder.has(imagesById.get(movedId))) {
+        onRebuildList();
+        return;
+    }
+    pushHistory();
+    for (const [item, folder] of newOrder) item.folder = folder;
+    state.images = Array.from(newOrder.keys());
 
     // Actualizar selIdx
     const newIdx = state.images.findIndex(it => it.id === movedId);
@@ -133,9 +133,8 @@ function makeSortable(containerEl) {
         onEnd(evt) {
             state.isDragging = false;
             if (evt.oldIndex === evt.newIndex && evt.from === evt.to) return;
-            pushHistory();
-            const card = evt.item;
-            handleSortEnd(card.dataset.id, evt.from, evt.to);
+            const movedId = evt.item.dataset.id;
+            queueMicrotask(() => handleSortEnd(movedId));
         }
     });
     sortableInstances.push(inst);
